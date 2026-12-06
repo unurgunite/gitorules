@@ -3,6 +3,7 @@ require "./concurrent"
 require "./json_entry"
 require "./scope"
 require "./labels"
+require "./settings"
 require "./github"
 require "./config"
 require "./template_source"
@@ -17,7 +18,7 @@ require "./verify"
 require "./cli"
 
 module Gitorules
-  VERSION = "0.4.0"
+  VERSION = "0.5.0"
 end
 
 unless ENV["CRYSTAL_SPEC"]?

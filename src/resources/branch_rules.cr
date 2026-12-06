@@ -90,6 +90,28 @@ module Gitorules
         LabelResource.new(@client, @config)
       end
 
+      # True when settings work must be skipped for an `only` filter.
+      private def settings_skipped?(only : String?) : Bool
+        parts = only_parts(only)
+        return false if parts.nil?
+        !parts.includes?("settings")
+      end
+
+      # True when settings sync is configured and wanted for an `only` filter.
+      private def settings_wanted?(only : String?) : Bool
+        settings_configured? && !settings_skipped?(only)
+      end
+
+      # Builds the settings synchronizer for the current config.
+      private def settings_resource : SettingsResource
+        SettingsResource.new(@client, @config)
+      end
+
+      # True when the config declares any repository settings.
+      private def settings_configured? : Bool
+        !!@config.settings.try(&.configured?)
+      end
+
       # True when the config declares any labels to sync.
       private def labels_configured? : Bool
         if labels = @config.labels
@@ -144,7 +166,7 @@ module Gitorules
         parts = only_parts(only)
         return "All branch rules up to date" if parts.nil?
 
-        subjects = {"branch" => "branch rules", "labels" => "labels", "workflows" => "workflows"}
+        subjects = {"branch" => "branch rules", "labels" => "labels", "workflows" => "workflows", "settings" => "settings"}
         selected = subjects.keys.select { |key| parts.includes?(key) }.map { |key| subjects[key] }
         return "Done: #{repo_count} repos processed" if selected.empty?
 
@@ -153,12 +175,22 @@ module Gitorules
 
       private def status_repo(io : IO, repo : String, types : Array(String), prefix : String, quiet : Bool, only : String?)
         status_repo_line(repo, types, io, prefix, quiet) unless branch_skipped?(only)
+        status_repo_labels(io, repo, prefix, quiet, only)
+        status_repo_settings(io, repo, prefix, quiet, only)
+      end
+
+      private def status_repo_labels(io : IO, repo : String, prefix : String, quiet : Bool, only : String?)
         return unless labels_wanted?(only)
-        begin
-          label_resource.status(repo, quiet, io, prefix)
-        rescue ex
-          io.puts "#{prefix}#{repo}: labels Error: #{ex.message}" unless quiet
-        end
+        label_resource.status(repo, quiet, io, prefix)
+      rescue ex
+        io.puts "#{prefix}#{repo}: labels Error: #{ex.message}" unless quiet
+      end
+
+      private def status_repo_settings(io : IO, repo : String, prefix : String, quiet : Bool, only : String?)
+        return unless settings_wanted?(only)
+        settings_resource.status(repo, quiet, io, prefix)
+      rescue ex
+        io.puts "#{prefix}#{repo}: settings Error: #{ex.message}" unless quiet
       end
 
       def status_json(repos : Array(String), io : IO = STDOUT, only : String? = nil)
@@ -419,6 +451,7 @@ module Gitorules
       private def status_json_repo(json : JSON::Builder, repo : String, types : Array(String), only : String? = nil)
         render_status_json_types(json, repo, types) unless branch_skipped?(only)
         render_status_json_labels(json, repo) if labels_wanted?(only)
+        render_status_json_settings(json, repo) if settings_wanted?(only)
       rescue ex
         json.field "resource", ""
         json.field "action", "error"
@@ -445,6 +478,15 @@ module Gitorules
         json.field "labels" do
           json.array do
             entries.each { |e| label_resource.write_json_entry(json, repo, e) }
+          end
+        end
+      end
+
+      private def render_status_json_settings(json : JSON::Builder, repo : String) : Nil
+        entries = settings_resource.diff_entries(repo)
+        json.field "settings" do
+          json.array do
+            entries.each { |e| settings_resource.write_json_entry(json, repo, e) }
           end
         end
       end
@@ -639,8 +681,16 @@ module Gitorules
       private def diff_repo(repo : String, io : IO, prefix : String = "", quiet : Bool = false, only : String? = nil, verbose : Bool = false)
         diff_repo_rulesets(repo, io, prefix, quiet) unless branch_skipped?(only)
         diff_repo_labels(repo, io, prefix, quiet) if labels_wanted?(only)
+        diff_repo_settings(repo, io, prefix, quiet) if settings_wanted?(only)
         diff_repo_workflows(repo, io, quiet, verbose) if workflows_wanted?(only)
         diff_repo_files(repo, io, quiet, verbose) if files_wanted?(only)
+      end
+
+      # Prints pending settings changes for a repo (no writes).
+      private def diff_repo_settings(repo : String, io : IO, prefix : String, quiet : Bool)
+        settings_resource.diff(repo, quiet, io, prefix)
+      rescue ex
+        io.puts "#{prefix}#{repo}: settings Error: #{ex.message}" unless quiet
       end
 
       private def diff_repo_rulesets(repo : String, io : IO, prefix : String, quiet : Bool)
@@ -741,13 +791,19 @@ module Gitorules
         return unless existing
         label_entries = fetch_diff_labels(json, repo, only)
         return unless label_entries
+        settings_entries = fetch_diff_settings(json, repo, only)
+        return unless settings_entries
+        write_diff_json_repo(json, repo, only, existing, label_entries, settings_entries)
+      end
 
+      private def write_diff_json_repo(json : JSON::Builder, repo : String, only : String?, existing : Array(Ruleset), label_entries : Array(LabelChange), settings_entries : Array(SettingsChange)) : Nil
         json.object do
           json.field "repo", repo
           json.field "changes" do
             json.array do
               render_diff_branch_entries(json, repo, existing, only) unless branch_skipped?(only)
               label_entries.each { |e| label_resource.write_json_entry(json, repo, e) }
+              settings_entries.each { |e| settings_resource.write_json_entry(json, repo, e) }
               render_diff_workflow_entries(json, repo, only) if workflows_wanted?(only)
               render_diff_file_entries(json, repo, only) if files_wanted?(only)
             end
@@ -766,6 +822,14 @@ module Gitorules
       private def fetch_diff_labels(json : JSON::Builder, repo : String, only : String?) : Array(LabelChange)?
         return [] of LabelChange unless labels_wanted?(only)
         label_resource.diff_entries(repo)
+      rescue ex
+        write_repo_error_entry(json, repo, ex.message)
+        nil
+      end
+
+      private def fetch_diff_settings(json : JSON::Builder, repo : String, only : String?) : Array(SettingsChange)?
+        return [] of SettingsChange unless settings_wanted?(only)
+        settings_resource.diff_entries(repo)
       rescue ex
         write_repo_error_entry(json, repo, ex.message)
         nil
@@ -976,13 +1040,20 @@ module Gitorules
 
         label_entries = labels_wanted?(only) ? fetch_json_labels(repo, json) : [] of LabelChange
         return unless label_entries
+        settings_entries = settings_wanted?(only) ? fetch_json_settings(repo, json) : [] of SettingsChange
+        return unless settings_entries
 
+        write_apply_json_repo(json, repo, dry_run, only, existing, label_entries, settings_entries)
+      end
+
+      private def write_apply_json_repo(json : JSON::Builder, repo : String, dry_run : Bool, only : String?, existing : Array(Ruleset), label_entries : Array(LabelChange), settings_entries : Array(SettingsChange)) : Nil
         json.object do
           json.field "repo", repo
           json.field "results" do
             json.array do
               render_apply_ruleset_entries(json, repo, existing, only, dry_run)
               label_entries.each { |e| label_resource.write_json_entry(json, repo, e, dry_run) }
+              settings_entries.each { |e| settings_resource.write_json_entry(json, repo, e, dry_run) }
               render_apply_workflow_entries(json, repo, only, dry_run) if workflows_wanted?(only)
               render_apply_file_entries(json, repo, only, dry_run) if files_wanted?(only)
             end
@@ -1014,6 +1085,13 @@ module Gitorules
 
       private def fetch_json_labels(repo : String, json : JSON::Builder) : Array(LabelChange)?
         label_resource.apply_preview(repo)
+      rescue ex
+        write_json_repo_error(json, repo, ex)
+        nil
+      end
+
+      private def fetch_json_settings(repo : String, json : JSON::Builder) : Array(SettingsChange)?
+        settings_resource.diff_entries(repo)
       rescue ex
         write_json_repo_error(json, repo, ex)
         nil
@@ -1099,6 +1177,7 @@ module Gitorules
       private def apply_repo(repo : String, dry_run : Bool, io : IO, prefix : String = "", quiet : Bool = false, only : String? = nil, verbose : Bool = false)
         apply_rulesets(repo, dry_run, io, prefix, quiet, only) unless branch_skipped?(only)
         label_resource.apply(repo, dry_run, quiet, io, prefix) if labels_wanted?(only)
+        settings_resource.apply(repo, dry_run, quiet, io, prefix) if settings_wanted?(only)
         apply_workflows(repo, dry_run, io, prefix, quiet, verbose) if workflows_wanted?(only)
         apply_files(repo, dry_run, io, prefix, quiet, verbose) if files_wanted?(only)
       end

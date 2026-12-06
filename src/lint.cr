@@ -24,9 +24,17 @@ module Gitorules
   class Linter
     CHECK_RUNS_CMD        = "gh api repos/<org>/<repo>/commits/HEAD/check-runs --jq '.check_runs[].name'"
     VALID_RULE_FIELDS     = %w[merge squash rebase name pattern checks linear_history delete_branch]
-    VALID_TOP_LEVEL       = %w[org repos rules orgs defaults scopes labels labels_sync workflows files]
+    VALID_TOP_LEVEL       = %w[org repos rules orgs defaults scopes labels labels_sync workflows files settings]
     VALID_WORKFLOW_FIELDS = %w[source extra_steps extra_steps_anchor]
     MERGE_METHODS         = %w[merge squash rebase]
+    # Text fields of `settings:`; every other known field is a boolean.
+    SETTINGS_TEXT_FIELDS  = %w[description homepage topics]
+    VALID_SETTINGS_FIELDS = %w[
+      description homepage topics
+      has_issues has_wiki has_projects has_discussions
+      allow_merge_commit allow_squash_merge allow_rebase_merge
+      allow_auto_merge delete_branch_on_merge allow_update_branch
+    ]
 
     # Lints a config file. Prints errors and warnings.
     #
@@ -83,6 +91,7 @@ module Gitorules
       lint_defaults(str_map["defaults"], path, errors, warnings) if str_map["defaults"]?
       lint_scopes(str_map["scopes"], path, errors, warnings) if str_map["scopes"]?
       lint_workflows_map(str_map["workflows"], "workflows", path, errors, warnings) if str_map["workflows"]?
+      lint_settings(str_map["settings"], path, errors) if str_map["settings"]?
 
       lint_top_level_types(str_map, path, errors)
       lint_has_any_rules(str_map, path, errors)
@@ -131,8 +140,47 @@ module Gitorules
     end
 
     private def self.lint_has_any_rules(str_map : Hash(String, YAML::Any), path : String, errors : Array(String)) : Nil
-      return if str_map["rules"]? || str_map["orgs"]? || str_map["defaults"]? || str_map["scopes"]? || str_map["workflows"]? || str_map["files"]? || str_map["labels"]?
+      return if str_map["rules"]? || str_map["orgs"]? || str_map["defaults"]? || str_map["scopes"]? || str_map["workflows"]? || str_map["files"]? || str_map["labels"]? || str_map["settings"]?
       errors << "in #{path}: no rules found. Fix: add a `rules:` section, an `orgs:` section, or a `defaults:`/`scopes:` pair."
+    end
+
+    # Validates the `settings:` block.
+    #
+    # Unknown keys are errors, not warnings: a typo such as
+    # `has_wiki:` spelled wrong would otherwise be silently ignored
+    # while the user believes the setting is managed.
+    private def self.lint_settings(settings : YAML::Any, path : String, errors : Array(String)) : Nil
+      map = settings.as_h?
+      unless map
+        errors << "in #{path} at settings: must be a mapping. Fix: use `settings:\\n  description: \"...\"`."
+        return
+      end
+
+      map.each do |k, v|
+        field = k.as_s?
+        next if field.nil?
+        unless VALID_SETTINGS_FIELDS.includes?(field)
+          errors << "in #{path} at settings.#{field}: unknown settings field `#{field}`. Fix: use one of #{VALID_SETTINGS_FIELDS.join(", ")} or remove the key."
+          next
+        end
+        lint_settings_value(field, v, path, errors)
+      end
+    end
+
+    private def self.lint_settings_value(field : String, value : YAML::Any, path : String, errors : Array(String)) : Nil
+      case field
+      when "description", "homepage"
+        return if value.as_s?
+        errors << "in #{path} at settings.#{field}: must be a string. Fix: quote the value."
+      when "topics"
+        return if value.as_a? && value.as_a?.try(&.all?(&.as_s?))
+        errors << "in #{path} at settings.topics: must be a list of strings. Fix: use `topics:\\n  - cli`."
+      else
+        # `as_bool?` returns false for a YAML `false`, so truthiness
+        # cannot decide this one: only a non-bool raw value is an error.
+        return if value.raw.is_a?(Bool)
+        errors << "in #{path} at settings.#{field}: must be true or false. Fix: use `#{field}: true` or remove the line."
+      end
     end
 
     # Cross-checks required checks against synced workflow templates.

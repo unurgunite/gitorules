@@ -37,6 +37,7 @@ Manage branch protection rules across all your repositories from a single YAML c
     * [Config lookup logic](#config-lookup-logic)
     * [`gitorules status` output](#gitorules-status-output)
     * [Labels](#labels)
+    * [Settings](#settings)
 * [Workflows sync](#workflows-sync)
     * [Template layout](#template-layout)
     * [Remote sources and pinning](#remote-sources-and-pinning)
@@ -120,7 +121,7 @@ gitorules <status|apply|diff|init|lint|migrate|verify> [options]
 | `--diff`        | Show pending changes (same as `diff` command)        |
 | `--repo REPO`   | Target a single repository (`owner/name`)            |
 | `--scope NAME`  | Only process repositories in this scope             |
-| `--only LIST`   | Only process subsystems (`branch,labels,workflows,files`)  |
+| `--only LIST`   | Only process subsystems (`branch,labels,workflows,files,settings`) |
 | `--exclude REPO`| Exclude repository (repeatable)                      |
 | `--org ORG`     | GitHub organization name (for `init`)                |
 | `--template NAME` | Standard CI template for `init` (`ruby,node,crystal,gradle`) |
@@ -809,6 +810,68 @@ In JSON output (`--json`), each label change is an entry shaped
 `{repo, resource, action, changes[]}` with `resource: "labels"`
 and `action` one of `create`, `update`, `orphan`, `unchanged`.
 
+### Settings
+
+`settings:` brings a freshly created repository to a reference state:
+description, homepage, topics, feature switches and merge button
+behaviour. It applies to every repository selected for the run, so one
+block in `defaults`-style position covers the whole fleet.
+
+```yaml
+org: unurgunite
+repos:
+  - docscribe
+rules:
+  default_branch:
+    merge: only
+settings:
+  description: Automated code documentation tool
+  homepage: https://github.com/unurgunite/docscribe
+  topics: [ruby, documentation, rbs]
+  has_wiki: false
+  has_projects: false
+  allow_merge_commit: false
+  allow_squash_merge: true
+  allow_rebase_merge: false
+  delete_branch_on_merge: true
+  allow_update_branch: true
+```
+
+Every field is optional, and a field left out is left alone on GitHub.
+That is what makes the block safe to reuse: it never resets a setting
+nobody asked it to manage.
+
+| Field                      | Type       | Meaning                                   |
+|----------------------------|------------|-------------------------------------------|
+| `description`              | `string`   | Repository description; `""` clears it    |
+| `homepage`                 | `string`   | Homepage URL; `""` clears it              |
+| `topics`                   | `[string]` | Topic list; replaces the full set         |
+| `has_issues`               | `bool`     | Issues tab                                |
+| `has_wiki`                 | `bool`     | Wiki tab                                  |
+| `has_projects`             | `bool`     | Projects tab                              |
+| `has_discussions`          | `bool`     | Discussions tab                           |
+| `allow_merge_commit`       | `bool`     | Keep the merge commit button              |
+| `allow_squash_merge`       | `bool`     | Keep the squash button                    |
+| `allow_rebase_merge`       | `bool`     | Keep the rebase button                    |
+| `allow_auto_merge`         | `bool`     | Allow auto-merge                          |
+| `delete_branch_on_merge`   | `bool`     | Delete the head branch after a merge      |
+| `allow_update_branch`      | `bool`     | Offer "Update branch" on pull requests    |
+
+Topics use their own endpoint, so they are written even when the rest of
+the patch is empty. `apply --dry-run` writes nothing and prints which
+fields would change.
+
+Limit a run to settings with `--only settings`:
+
+```shell
+gitorules diff --only settings
+gitorules apply --only settings --yes
+```
+
+In JSON output every settings change is an entry shaped
+`{repo, resource, action, changes[]}` with `resource: "settings"`,
+`name: "repository"` and `action` one of `update`, `unchanged`.
+
 ## Files sync
 
 gitorules syncs generic config files from local sources via the
@@ -869,7 +932,7 @@ matching linter and version files). Matching shas are skipped;
 | Field      | Type       | Description                                              |
 |------------|------------|----------------------------------------------------------|
 | `repo`     | `string`   | Full repository name (`owner/name`)                      |
-| `resource` | `string`   | Ruleset display name (empty for repo-level errors)       |
+| `resource` | `string`   | Ruleset display name, `labels` or `settings` (empty for repo-level errors) |
 | `action`   | `string`   | One of `create`, `update`, `unchanged`, `orphan`, `skip`, `error` |
 | `changes`  | `[string]` | Human-readable differences (empty when none)             |
 

@@ -4,6 +4,44 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] — 2026-12-06
+
+Repository settings join branch rulesets, labels, workflows and files as a
+managed resource, so a repository created a minute ago can be brought to the
+reference state with the same config that keeps the fleet aligned.
+
+### Added
+
+- `settings:` block: `description`, `homepage`, `topics`, the four feature
+  switches (`has_issues`, `has_wiki`, `has_projects`, `has_discussions`) and
+  the six merge switches (`allow_merge_commit`, `allow_squash_merge`,
+  `allow_rebase_merge`, `allow_auto_merge`, `delete_branch_on_merge`,
+  `allow_update_branch`). Applies to every repository selected for the run.
+- `--only settings` and the `settings` value in `--only` lists.
+- Settings participate in `status`, `diff`, `apply`, `--json` output and
+  `apply --dry-run`. JSON entries use `resource: "settings"` and
+  `name: "repository"`.
+- `gitorules lint` validates the block: unknown keys are errors, not
+  warnings, because a typo such as `has_wikiii` would otherwise be ignored
+  while the user believes the setting is managed.
+
+### Changed
+
+- Every settings field is optional and only declared fields are compared and
+  written. An omitted field keeps whatever GitHub has, so the same block is
+  safe to apply to a repository whose defaults differ.
+- `topics` replaces the full set through its own endpoint, so it is written
+  even when the rest of the patch is empty.
+
+### Internal
+
+- `RepoSettings` (config + API shape), `SettingsResource` (compare, render,
+  apply) and `GitHubClient#repo_settings`, `#repo_topics`,
+  `#update_repo_settings`, `#replace_topics`.
+- `apply_json_repo` and `diff_json_repo` lost their inline JSON building to
+  `write_apply_json_repo` and `write_diff_json_repo`, keeping both under the
+  method length gate.
+
 ## [0.4.0] — 2026-11-16
 
 A maintenance release: no new user-facing features, but one silent data-loss

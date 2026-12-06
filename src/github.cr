@@ -440,6 +440,51 @@ module Gitorules
       nil
     end
 
+    # Fetches repository settings.
+    #
+    # Parses the repository object into the managed subset; unknown
+    # fields are ignored.
+    #
+    # @param repo [String] Full repository name (owner/name)
+    # @return [RepoSettings] Current settings
+    # @raise [RuntimeError] On API error (4xx, 5xx)
+    def repo_settings(repo : String) : RepoSettings
+      RepoSettings.from_json(get("/repos/#{repo}"))
+    end
+
+    # Lists repository topics.
+    #
+    # @param repo [String] Full repository name (owner/name)
+    # @return [Array(String)] Current topics
+    # @raise [RuntimeError] On API error (4xx, 5xx)
+    def repo_topics(repo : String) : Array(String)
+      body = JSON.parse(get("/repos/#{repo}/topics"))
+      body["names"].as_a.map(&.as_s)
+    end
+
+    # Updates repository settings.
+    #
+    # An empty patch performs no request, so an unconfigured block
+    # never writes.
+    #
+    # @param repo [String] Full repository name (owner/name)
+    # @param fields [Hash(String, JSON::Any)] Fields to patch
+    # @raise [RuntimeError] On API error (4xx, 5xx)
+    def update_repo_settings(repo : String, fields : Hash(String, JSON::Any)) : Nil
+      patch("/repos/#{repo}", fields.to_json) unless fields.empty?
+      nil
+    end
+
+    # Replaces the full topic set of a repository.
+    #
+    # @param repo [String] Full repository name (owner/name)
+    # @param topics [Array(String)] New topic list
+    # @raise [RuntimeError] On API error (4xx, 5xx)
+    def replace_topics(repo : String, topics : Array(String)) : Nil
+      put("/repos/#{repo}/topics", {"names" => topics}.to_json)
+      nil
+    end
+
     # Performs an authenticated PATCH request.
     #
     # @param path [String] API path

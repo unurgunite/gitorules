@@ -209,6 +209,73 @@ struct OrgConfig
   property files : Hash(String, WorkflowConfig)?
 end
 
+# Repository settings managed by gitorules.
+#
+# Every field is optional: `nil` means "leave whatever GitHub has".
+# That is what makes one block safe to apply across a whole fleet
+# without touching keys nobody asked to manage.
+struct RepoSettings
+  include YAML::Serializable
+  include JSON::Serializable
+
+  def initialize
+  end
+
+  # Repository description. Empty string clears it.
+  property description : String? = nil
+  # Repository homepage URL. Empty string clears it.
+  property homepage : String? = nil
+  # Topic list. Replaces the full set, so it is only sent when set.
+  property topics : Array(String)? = nil
+  # Issues, wiki, projects and discussions switches.
+  property has_issues : Bool? = nil
+  property has_wiki : Bool? = nil
+  property has_projects : Bool? = nil
+  property has_discussions : Bool? = nil
+  # Merge button and branch hygiene switches.
+  property allow_merge_commit : Bool? = nil
+  property allow_squash_merge : Bool? = nil
+  property allow_rebase_merge : Bool? = nil
+  property allow_auto_merge : Bool? = nil
+  property delete_branch_on_merge : Bool? = nil
+  property allow_update_branch : Bool? = nil
+
+  # Boolean fields as `{API key, value}` pairs, in config order.
+  def flag_pairs : Array({String, Bool?})
+    [
+      {"has_issues", has_issues},
+      {"has_wiki", has_wiki},
+      {"has_projects", has_projects},
+      {"has_discussions", has_discussions},
+      {"allow_merge_commit", allow_merge_commit},
+      {"allow_squash_merge", allow_squash_merge},
+      {"allow_rebase_merge", allow_rebase_merge},
+      {"allow_auto_merge", allow_auto_merge},
+      {"delete_branch_on_merge", delete_branch_on_merge},
+      {"allow_update_branch", allow_update_branch},
+    ]
+  end
+
+  # Body for `PATCH /repos/{repo}`.
+  #
+  # Topics are excluded: GitHub only accepts them through the
+  # dedicated `/topics` endpoint.
+  def patch_fields : Hash(String, JSON::Any)
+    fields = {} of String => JSON::Any
+    fields["description"] = JSON::Any.new(description) unless description.nil?
+    fields["homepage"] = JSON::Any.new(homepage) unless homepage.nil?
+    flag_pairs.each do |(key, value)|
+      fields[key] = JSON::Any.new(value) unless value.nil?
+    end
+    fields
+  end
+
+  # True when at least one field is managed.
+  def configured? : Bool
+    !patch_fields.empty? || !topics.nil?
+  end
+end
+
 # A single GitHub issue label.
 #
 # Maps to the GitHub Labels API resource. Only the fields managed
@@ -296,6 +363,8 @@ struct Config
   property files : Hash(String, WorkflowConfig)?
   # Multi-org configuration (overrides single-org fields).
   property orgs : Hash(String, OrgConfig)?
+  # Repository settings applied to every managed repository.
+  property settings : RepoSettings?
   # Wanted issue labels applied to every managed repository.
   property labels : Array(Label)?
   # Orphan handling for labels: prune|warn|ignore (default warn).
