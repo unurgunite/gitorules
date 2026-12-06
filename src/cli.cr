@@ -128,7 +128,7 @@ module Gitorules
     private def self.define_target_flags(parser : OptionParser, options : Options) : Nil
       parser.on("--repo REPO", "Target a single repository (owner/name)") { |v| options.repo = v }
       parser.on("--scope NAME", "Only process repositories in this scope") { |v| options.scope = v }
-      parser.on("--only LIST", "Only process subsystems: branch,labels,workflows,files (comma-separated)") do |v|
+      parser.on("--only LIST", "Only process subsystems: branch,labels,workflows,files,settings (comma-separated)") do |v|
         options.only = v
       end
       parser.on("--exclude REPO", "Exclude repository (owner/name, repeatable)") do |v|
@@ -217,7 +217,7 @@ module Gitorules
     private def self.skip_run?(options : Options) : Bool
       return false unless nothing_to_do?(parse_only_option!(options.only))
 
-      STDOUT.puts "Skipped branch, labels and workflows (--only #{options.only}). Nothing to do." unless options.quiet?
+      STDOUT.puts "Skipped branch, labels, settings and workflows (--only #{options.only}). Nothing to do." unless options.quiet?
       true
     end
 
@@ -247,13 +247,14 @@ module Gitorules
 
     # True when an `--only` filter selects none of the known subsystems.
     #
-    # Valid values are `branch`, `labels`, `workflows` and `files`.
-    # A validated set always contains at least one of them, so this
-    # is only a safety net for empty or future values.
+    # Valid values are `branch`, `labels`, `workflows`, `files` and
+    # `settings`. A validated set always contains at least one of them,
+    # so this is only a safety net for empty or future values.
     private def self.nothing_to_do?(only_set : Set(String)?) : Bool
       return false unless only_set
       !only_set.includes?("branch") && !only_set.includes?("labels") &&
-        !only_set.includes?("workflows") && !only_set.includes?("files")
+        !only_set.includes?("workflows") && !only_set.includes?("files") &&
+        !only_set.includes?("settings")
     end
 
     private def self.build_client(options : Options) : GitHubClient

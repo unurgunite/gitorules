@@ -38,8 +38,8 @@ module Gitorules
     end
 
     describe "--only vocabulary lock" do
-      it "accepts only branch, labels, workflows and files" do
-        ScopeResolver::VALID_ONLY_VALUES.should eq ["branch", "labels", "workflows", "files"]
+      it "accepts only branch, labels, workflows, files and settings" do
+        ScopeResolver::VALID_ONLY_VALUES.should eq ["branch", "labels", "workflows", "files", "settings"]
         ScopeResolver::VALID_ONLY_VALUES.should_not contain "rulesets"
       end
 
